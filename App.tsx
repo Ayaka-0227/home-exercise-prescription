@@ -91,13 +91,15 @@ const questionnaireItems: readonly QuestionnaireItem[] = [
   { id: 'environment', title: '運動環境', kind: 'single', options: ['自宅で運動したい', '屋外で運動できる', '施設を利用できる'] },
   {
     id: 'safety', title: '安全確認', kind: 'checklist', questions: [
-      '急に強く痛くなった痛みがある',
-      '急激な筋力低下や麻痺がある',
-      '強い胸痛がある',
-      '強い息苦しさがある',
-      '意識を失ったことがある',
-      '医師から運動を制限されている',
-      '骨折や関節の手術を最近受けた',
+      '医師から心臓に問題があると言われたことがありますか？',
+      '運動をすると息切れしたり、胸部に痛みを感じたりしますか？',
+      '身体を動かしていない時に胸部の痛みを感じたり、不整脈を感じたりすることがありますか？',
+      '「立ちくらみ」や「眩暈」がしたり、意識を失ったことがありますか？',
+      '家族に原因不明で突然なくなった人がいますか？',
+      '医師から足腰に障害があると言われたことがありますか？（脊柱管狭窄症や変形性膝関節症、変形性股関節症などと診断されたことがある場合も含みます）',
+      '運動すると足腰の痛みが悪化しますか？',
+      '医師から運動を制限されていますか？',
+      '骨折などで手術を受けたことがありますか？',
     ],
   },
   {
@@ -227,36 +229,70 @@ export default function App() {
     });
   };
 
+  const isSafetyCheckBlocked = () => {
+    const safetyItem = questionnaireItems.find((item) => item.id === 'safety');
+    return Boolean(safetyItem?.kind === 'checklist'
+      && safetyItem.questions.some((_, index) => questionnaireAnswers[`safety.${index}`] === 'はい'));
+  };
+
+  const returnToQuestionnaire = () => {
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current };
+      Object.keys(next).forEach((key) => {
+        if (key.startsWith('safety.')) {
+          delete next[key];
+        }
+      });
+      return next;
+    });
+    setSelectedQuestionnaireItemId(null);
+  };
+
   const getPainPresence = (itemId: string) => {
     const presence = questionnaireAnswers[`${itemId}.presence`];
-    if (presence) return presence;
+    if (presence === 'はい' || presence === 'あり') return 'はい';
+    if (presence === 'いいえ' || presence === 'なし') return 'いいえ';
     const detailKeys = ['part', 'intensity', 'timing', 'onset.value', 'onset.unit', 'aggravatingMovement'];
-    return detailKeys.some((key) => Boolean(questionnaireAnswers[`${itemId}.${key}`])) ? 'あり' : '';
+    return detailKeys.some((key) => Boolean(questionnaireAnswers[`${itemId}.${key}`])) ? 'はい' : '';
   };
 
   const setPainPresence = (itemId: string, presence: string) => {
-    setQuestionnaireAnswers((current) => ({ ...current, [`${itemId}.presence`]: presence }));
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current, [`${itemId}.presence`]: presence };
+      if (presence === 'いいえ') {
+        ['part', 'side', 'intensity', 'timing', 'onset.value', 'onset.unit', 'aggravatingMovement'].forEach((key) => {
+          delete next[`${itemId}.${key}`];
+        });
+      }
+      return next;
+    });
   };
 
   const getIndividualDiagnosisContext = () => {
-    const hasPain = getPainPresence('pain') === 'あり';
-    const painPart = hasPain ? questionnaireAnswers['pain.part'] : '';
     const bodyOptions = questionnaireAnswers['body.options']?.split('|') ?? [];
     const postureParts = questionnaireAnswers['body.postureParts']?.split('|') ?? [];
     const flexibilityParts = questionnaireAnswers['body.flexibilityParts']?.split('|') ?? [];
-    const hasNeckShoulderQuestions = hasPain && painPart === '首・肩';
-    const hasKneeQuestions = painPart === '膝';
-    const posturePartsToCheck = postureParts;
-    const hasSideQuestion = hasPain || bodyOptions.includes('肩こり') || flexibilityParts.length > 0;
+    const hasShoulderConcern = bodyOptions.includes('肩こり');
+    const hasStraightNeck = postureParts.includes('ストレートネック');
+    const hasRoundBack = postureParts.includes('猫背');
+    const hasKyphosis = postureParts.includes('反り腰');
+    const hasShoulderFlexibility = flexibilityParts.includes('肩関節');
+    const hasHipFlexibility = flexibilityParts.includes('股関節');
+    const hasAnkleFlexibility = flexibilityParts.includes('足関節');
+
+    const hasNeckMobilityQuestions = hasShoulderConcern || hasStraightNeck || hasRoundBack || hasShoulderFlexibility;
+    const hasTrunkMobilityQuestions = hasRoundBack || hasKyphosis;
+    const hasArmRaiseQuestions = hasShoulderConcern || hasStraightNeck || hasRoundBack || hasKyphosis || hasShoulderFlexibility;
+    const hasWallGapQuestion = hasRoundBack || hasKyphosis || hasHipFlexibility;
+    const hasLungeQuestions = hasRoundBack || hasKyphosis || hasHipFlexibility || hasAnkleFlexibility;
 
     return {
-      flexibilityParts,
-      hasPain,
-      hasKneeQuestions,
-      hasNeckShoulderQuestions,
-      hasQuestions: hasSideQuestion || hasNeckShoulderQuestions || hasKneeQuestions || posturePartsToCheck.length > 0 || flexibilityParts.length > 0,
-      hasSideQuestion,
-      posturePartsToCheck,
+      hasArmRaiseQuestions,
+      hasLungeQuestions,
+      hasNeckMobilityQuestions,
+      hasQuestions: hasNeckMobilityQuestions || hasTrunkMobilityQuestions || hasArmRaiseQuestions || hasWallGapQuestion || hasLungeQuestions,
+      hasTrunkMobilityQuestions,
+      hasWallGapQuestion,
     };
   };
 
@@ -264,16 +300,28 @@ export default function App() {
     const context = getIndividualDiagnosisContext();
     if (!context.hasQuestions) return true;
 
-    const neckMovement = questionnaireAnswers['individualDiagnosis.neckMovement'];
-    return (!context.hasSideQuestion || Boolean(questionnaireAnswers['individualDiagnosis.side']))
-      && (!context.hasNeckShoulderQuestions || Boolean(
-        neckMovement
-        && (neckMovement !== 'できない' || questionnaireAnswers['individualDiagnosis.neckPainDirections'])
-        && questionnaireAnswers['individualDiagnosis.armRaise'],
-      ))
-      && (!context.hasKneeQuestions || Boolean(questionnaireAnswers['individualDiagnosis.kneeSquat'] && questionnaireAnswers['individualDiagnosis.kneeStairs']))
-      && (context.posturePartsToCheck.length === 0 || context.posturePartsToCheck.every((part) => Boolean(questionnaireAnswers[`individualDiagnosis.posture.${part}`])))
-      && context.flexibilityParts.every((part) => Boolean(questionnaireAnswers[`individualDiagnosis.flexibility.${part}`]));
+    const neckDirections = ['前に倒す', '後ろに反らす', '右に傾ける', '左に傾ける', '右に捩じる', '左に捩じる'];
+    const trunkDirections = ['前に倒す（前屈）', '後ろに反らす（後屈）'];
+
+    const isMovementAnswered = (directions: readonly string[], prefix: string) => directions.every((direction) => {
+      const answer = questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}`];
+      if (!answer) return false;
+      if (answer === '動かしにくい') return Boolean(questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.difficultyDirection`] || questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.difficultyDirectionText`]?.trim());
+      if (answer === '痛みがある') return Boolean(questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.painPart`]?.trim());
+      return true;
+    });
+
+    const armAnswers = ['右腕', '左腕'].every((side) => {
+      const level = questionnaireAnswers[`individualDiagnosis.armRaise.${side}`];
+      const pain = questionnaireAnswers[`individualDiagnosis.armRaise.${side}.pain`];
+      return Boolean(level && pain);
+    });
+
+    return (!context.hasNeckMobilityQuestions || isMovementAnswered(neckDirections, 'neck'))
+      && (!context.hasTrunkMobilityQuestions || isMovementAnswered(trunkDirections, 'trunk'))
+      && (!context.hasArmRaiseQuestions || armAnswers)
+      && (!context.hasWallGapQuestion || Boolean(questionnaireAnswers['individualDiagnosis.wallGap']))
+      && (!context.hasLungeQuestions || ['右脚', '左脚'].every((side) => Boolean(questionnaireAnswers[`individualDiagnosis.lunge.${side}`])));
   };
 
   const toggleMultiSelectOption = (itemId: string, option: string) => {
@@ -319,6 +367,55 @@ export default function App() {
         const selected = questionnaireAnswers[`${item.id}.options`];
         const other = questionnaireAnswers[`${item.id}.other`];
         if (!selected && !other?.trim()) return false;
+        if (item.id === 'medicalHistory' && selected?.split('|').includes('高血圧')) {
+          const hypertensionAnswered = Boolean(
+            questionnaireAnswers['medicalHistory.hypertension.medication']
+            && questionnaireAnswers['medicalHistory.hypertension.systolic']?.trim()
+            && questionnaireAnswers['medicalHistory.hypertension.diastolic']?.trim()
+            && questionnaireAnswers['medicalHistory.hypertension.highPersistent']
+            && questionnaireAnswers['medicalHistory.hypertension.symptoms'],
+          );
+          if (!hypertensionAnswered) return false;
+        }
+        if (item.id === 'medicalHistory' && selected?.split('|').includes('糖尿病')) {
+          const diabetesStatusAnswered = Boolean(
+            questionnaireAnswers['medicalHistory.diabetes.type']
+            && questionnaireAnswers['medicalHistory.diabetes.treatment']
+            && questionnaireAnswers['medicalHistory.diabetes.insulin']
+            && questionnaireAnswers['medicalHistory.diabetes.medication']
+            && questionnaireAnswers['medicalHistory.diabetes.complications'],
+          );
+          const complicationSelectionAnswered = questionnaireAnswers['medicalHistory.diabetes.complications'] !== 'はい'
+            || Boolean(questionnaireAnswers['medicalHistory.diabetes.complicationTypes']);
+          const diabetesComplicationDetailsAnswered = questionnaireAnswers['medicalHistory.diabetes.complications'] !== 'はい'
+            || Boolean(
+              questionnaireAnswers['medicalHistory.diabetes.footWounds']
+              && questionnaireAnswers['medicalHistory.diabetes.lowBloodSugar'],
+            );
+          if (!diabetesStatusAnswered || !complicationSelectionAnswered || !diabetesComplicationDetailsAnswered) return false;
+        }
+        if (item.id === 'medicalHistory' && selected?.split('|').includes('心疾患')) {
+          const heartDiseaseAnswered = Boolean(
+            questionnaireAnswers['medicalHistory.heartDisease.treatment']
+            && questionnaireAnswers['medicalHistory.heartDisease.medication']
+            && questionnaireAnswers['medicalHistory.heartDisease.chestSymptoms']
+            && questionnaireAnswers['medicalHistory.heartDisease.dyspnea']
+            && questionnaireAnswers['medicalHistory.heartDisease.palpitations']
+            && questionnaireAnswers['medicalHistory.heartDisease.exerciseSyncope'],
+          );
+          if (!heartDiseaseAnswered) return false;
+        }
+        if (item.id === 'medicalHistory' && selected?.split('|').includes('手術歴')) {
+          const surgeryHistoryAnswered = Boolean(
+            questionnaireAnswers['medicalHistory.surgery.part']
+            && questionnaireAnswers['medicalHistory.surgery.details']?.trim()
+            && questionnaireAnswers['medicalHistory.surgery.timing']
+            && questionnaireAnswers['medicalHistory.surgery.followUp']
+            && questionnaireAnswers['medicalHistory.surgery.pain']
+            && questionnaireAnswers['medicalHistory.surgery.exercisePermission'],
+          );
+          if (!surgeryHistoryAnswered) return false;
+        }
         if (item.postureParts && selected?.split('|').includes('姿勢') && !questionnaireAnswers[`${item.id}.postureParts`]) {
           return false;
         }
@@ -329,11 +426,12 @@ export default function App() {
       }
       case 'painDetail': {
         const presence = getPainPresence(item.id);
-        if (presence === 'なし') return true;
-        if (presence !== 'あり') return false;
+        if (presence === 'いいえ') return true;
+        if (presence !== 'はい') return false;
         const timing = questionnaireAnswers[`${item.id}.timing`];
         return Boolean(
           questionnaireAnswers[`${item.id}.part`]
+          && questionnaireAnswers[`${item.id}.side`]
           && questionnaireAnswers[`${item.id}.intensity`]
           && timing
           && (timing !== '動作時' || questionnaireAnswers[`${item.id}.aggravatingMovement`]?.trim())
@@ -476,7 +574,18 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardAvoidingView}>
+      {isSafetyCheckBlocked() ? <View style={styles.safetyBlockedContainer}>
+        <ScrollView contentContainerStyle={styles.safetyBlockedContent}>
+          <View style={styles.safetyBlockedCard}>
+            <Ionicons color="#C0392B" name="warning-outline" size={42} />
+            <Text style={styles.safetyBlockedTitle}>安全確認について</Text>
+            <Text style={styles.safetyBlockedText}>問診へのご回答ありがとうございます。{'\n\n'}今回の安全確認において、運動を行う際に注意が必要な項目に該当しました。{'\n'}本アプリでは、皆さまに安全にセルフケアを行っていただくことを大切にしているため、今回はセルフケアメニューのご利用をお控えいただいております。{'\n'}お身体の状態について、かかりつけ医または医療機関にご相談いただき、運動を行っても問題ないかご確認ください。{'\n'}ご理解いただきますよう、お願いいたします。</Text>
+          </View>
+          <Pressable accessibilityRole="button" onPress={returnToQuestionnaire} style={({ pressed }) => [styles.safetyReturnButton, pressed && styles.pressed]}>
+            <Text style={styles.safetyReturnButtonText}>問診に戻る</Text>
+          </Pressable>
+        </ScrollView>
+      </View> : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardAvoidingView}>
         {screen === 'questionnaire' ? <ScrollView contentContainerStyle={styles.questionnaireContent} keyboardShouldPersistTaps="handled">
           <View style={styles.questionnaireHeader}>
             <View>
@@ -496,6 +605,10 @@ export default function App() {
                 <Text style={styles.questionnaireNumber}>QUESTION</Text>
                 {isQuestionnaireItemAnswered(selectedQuestionnaireItem) ? <Text style={styles.answeredLabel}>回答済み</Text> : null}
               </View>
+
+              {selectedQuestionnaireItem.id === 'safety' ? <View style={styles.safetyNotice}>
+                <Text style={styles.safetyNoticeText}>本アプリでは、安全にセルフケアを行っていただくため、運動に関する安全確認を実施しています。{'\n'}問診の結果、運動を行う際に注意が必要な項目に1つでも該当した場合は、安全を考慮し、セルフケアメニューをご利用いただけない場合があります。{'\n'}あらかじめご了承ください。</Text>
+              </View> : null}
 
               {selectedQuestionnaireItem.kind === 'single' ? <View style={styles.answerList}>
                 {selectedQuestionnaireItem.options.map((option) => {
@@ -576,6 +689,110 @@ export default function App() {
                           })}
                         </View>
                       </View> : null}
+                      {option === '高血圧' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
+                        <Text style={styles.questionnaireMeasurementLabel}>現在、血圧を下げる薬を服用していますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.hypertension.medication', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>最近の血圧はどの程度ですか？</Text>
+                        <View style={styles.hypertensionBloodPressureRow}>
+                          <View style={styles.hypertensionBloodPressureField}>
+                            <Text style={styles.hypertensionBloodPressureLabel}>上</Text>
+                            <TextInput keyboardType="number-pad" onChangeText={(value) => setQuestionnaireAnswer('medicalHistory.hypertension.systolic', value)} placeholder="例：120" placeholderTextColor={colors.subText} style={styles.hypertensionBloodPressureInput} value={questionnaireAnswers['medicalHistory.hypertension.systolic'] ?? ''} />
+                            <Text style={styles.hypertensionBloodPressureUnit}>mmHg</Text>
+                          </View>
+                          <View style={styles.hypertensionBloodPressureField}>
+                            <Text style={styles.hypertensionBloodPressureLabel}>下</Text>
+                            <TextInput keyboardType="number-pad" onChangeText={(value) => setQuestionnaireAnswer('medicalHistory.hypertension.diastolic', value)} placeholder="例：80" placeholderTextColor={colors.subText} style={styles.hypertensionBloodPressureInput} value={questionnaireAnswers['medicalHistory.hypertension.diastolic'] ?? ''} />
+                            <Text style={styles.hypertensionBloodPressureUnit}>mmHg</Text>
+                          </View>
+                        </View>
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>最近、血圧が高い状態が続いていますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.hypertension.highPersistent', ['はい', 'いいえ', 'わからない'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>運動中に頭痛、めまい、動悸などを感じることがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.hypertension.symptoms', ['はい', 'いいえ'])}
+                      </View> : null}
+                      {option === '糖尿病' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
+                        <Text style={styles.questionnaireMeasurementLabel}>糖尿病の種類を教えてください。</Text>
+                        {renderDiagnosisChoices('medicalHistory.diabetes.type', ['1型', '2型', 'その他', 'わからない'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、糖尿病の治療を受けていますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.diabetes.treatment', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>インスリン注射を使用していますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.diabetes.insulin', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>血糖値を下げる薬を服用していますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.diabetes.medication', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>糖尿病による合併症がありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.diabetes.complications', ['はい', 'いいえ', 'わからない'])}
+                        {questionnaireAnswers['medicalHistory.diabetes.complications'] === 'はい' ? <View style={styles.additionalConcernBlock}>
+                          <Text style={styles.questionnaireMeasurementLabel}>合併症の確認（複数選択）</Text>
+                          {renderDiagnosisChoices('medicalHistory.diabetes.complicationTypes', [
+                            '糖尿病網膜症（目の合併症）',
+                            '糖尿病腎症（腎臓の合併症）',
+                            '糖尿病神経障害（手足のしびれなど）',
+                            '自律神経障害',
+                            'その他',
+                            'わからない',
+                          ], true)}
+                        </View> : null}
+
+                        {questionnaireAnswers['medicalHistory.diabetes.complications'] === 'はい' ? <>
+                          <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>足に傷や潰瘍がありますか？</Text>
+                          {renderDiagnosisChoices('medicalHistory.diabetes.footWounds', ['はい', 'いいえ'])}
+
+                          <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>運動中に低血糖を起こしたことがありますか？</Text>
+                          {renderDiagnosisChoices('medicalHistory.diabetes.lowBloodSugar', ['はい', 'いいえ'])}
+                        </> : null}
+                      </View> : null}
+                      {option === '心疾患' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
+                        <Text style={styles.questionnaireMeasurementLabel}>現在、心疾患の治療を受けていますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.treatment', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>心臓に関する薬を服用していますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.medication', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>最近、胸の痛みや圧迫感を感じることがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.chestSymptoms', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>日常生活で息切れを感じることがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.dyspnea', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>動悸や脈の乱れを感じることがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.palpitations', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>過去に運動中に意識を失ったことがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.heartDisease.exerciseSyncope', ['はい', 'いいえ'])}
+                      </View> : null}
+                      {option === '手術歴' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
+                        <Text style={styles.questionnaireMeasurementLabel}>どの部位の手術を受けましたか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.surgery.part', ['頭部', '首', '肩', '腕', '腰', '股関節', '膝', 'その他'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>どのような手術を受けましたか？</Text>
+                        <TextInput
+                          multiline
+                          onChangeText={(value) => setQuestionnaireAnswer('medicalHistory.surgery.details', value)}
+                          placeholder="手術名や内容を入力してください"
+                          placeholderTextColor={colors.subText}
+                          style={styles.questionnaireFreeTextInput}
+                          value={questionnaireAnswers['medicalHistory.surgery.details'] ?? ''}
+                        />
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>手術を受けた時期はいつですか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.surgery.timing', ['1か月以内', '1〜3か月', '3〜6か月', '6か月以上前'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在も通院やリハビリを受けていますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.surgery.followUp', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、手術した部位に痛みや違和感がありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.surgery.pain', ['はい', 'いいえ'])}
+
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、運動を行う許可を医師から得ていますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.surgery.exercisePermission', ['はい', 'いいえ', '確認していない'])}
+                      </View> : null}
                     </View>;
                   })}
                 </View>
@@ -588,15 +805,21 @@ export default function App() {
               {selectedQuestionnaireItem.kind === 'painDetail' ? <>
                 <Text style={styles.questionnaireMeasurementLabel}>痛みはありますか？</Text>
                 <View style={[styles.checklistAnswerRow, styles.painPresenceRow]}>
-                  {['なし', 'あり'].map((option) => <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: getPainPresence(selectedQuestionnaireItem.id) === option }} onPress={() => setPainPresence(selectedQuestionnaireItem.id, option)} style={[styles.checklistOptionButton, getPainPresence(selectedQuestionnaireItem.id) === option && styles.answerButtonSelected]}>
+                  {['はい', 'いいえ'].map((option) => <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: getPainPresence(selectedQuestionnaireItem.id) === option }} onPress={() => setPainPresence(selectedQuestionnaireItem.id, option)} style={[styles.checklistOptionButton, getPainPresence(selectedQuestionnaireItem.id) === option && styles.answerButtonSelected]}>
                     <Text style={[styles.answerButtonText, getPainPresence(selectedQuestionnaireItem.id) === option && styles.answerButtonTextSelected]}>{option}</Text>
                   </Pressable>)}
                 </View>
-                {getPainPresence(selectedQuestionnaireItem.id) === 'あり' ? <>
+                {getPainPresence(selectedQuestionnaireItem.id) === 'はい' ? <>
                 <Text style={styles.questionnaireMeasurementLabel}>痛みの部位</Text>
                 <View style={styles.answerList}>
                   {selectedQuestionnaireItem.parts.map((part) => <Pressable key={part} accessibilityRole="button" onPress={() => setQuestionnaireAnswer(`${selectedQuestionnaireItem.id}.part`, part)} style={[styles.answerButton, questionnaireAnswers[`${selectedQuestionnaireItem.id}.part`] === part && styles.answerButtonSelected]}>
                     <Text style={[styles.answerButtonText, questionnaireAnswers[`${selectedQuestionnaireItem.id}.part`] === part && styles.answerButtonTextSelected]}>{part}</Text>
+                  </Pressable>)}
+                </View>
+                <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>どちら側が痛いですか？</Text>
+                <View style={styles.answerList}>
+                  {['左側', '右側', '両側'].map((side) => <Pressable key={side} accessibilityRole="button" onPress={() => setQuestionnaireAnswer(`${selectedQuestionnaireItem.id}.side`, side)} style={[styles.answerButton, questionnaireAnswers[`${selectedQuestionnaireItem.id}.side`] === side && styles.answerButtonSelected]}>
+                    <Text style={[styles.answerButtonText, questionnaireAnswers[`${selectedQuestionnaireItem.id}.side`] === side && styles.answerButtonTextSelected]}>{side}</Text>
                   </Pressable>)}
                 </View>
                 <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>痛みの強さ（0〜10）</Text>
@@ -638,45 +861,76 @@ export default function App() {
 
               {selectedQuestionnaireItem.kind === 'individualDiagnosis' ? (() => {
                 const context = getIndividualDiagnosisContext();
+                const movementAnswers = ['問題なく動かせる', '動かしにくい', '痛みがある', 'ほとんど動かせない'];
+                const neckDirections = ['前に倒す', '後ろに反らす', '右に傾ける', '左に傾ける', '右に捩じる', '左に捩じる'];
+                const trunkDirections = ['前に倒す（前屈）', '後ろに反らす（後屈）'];
+                const armLevels = ['お腹の高さまで', '胸・肩の高さまで', '目の高さまで', '耳の高さまで', '頭上まで完全に上げられる'];
+                const lungeAnswers = ['突っ張り感なし', '少し突っ張る', '強く突っ張る', '痛みがある', '動作が難しい'];
+                let sectionNumber = 0;
+                const nextSectionNumber = () => ++sectionNumber;
                 return <View style={styles.fieldList}>
                   {!context.hasQuestions ? <Text style={styles.checklistQuestion}>選択された痛み・悩みの部位に応じた追加質問はありません。</Text> : null}
-                  {context.hasSideQuestion ? <View style={styles.fieldBlock}>
-                    {context.hasPain ? <Text style={styles.questionnaireMeasurementLabel}>痛みについて教えてください。</Text> : null}
-                    <Text style={styles.questionnaireMeasurementLabel}>{context.hasPain ? '左右どちらかが痛いですか？' : '左右どちらが気になりますか？'}</Text>
-                    {renderDiagnosisChoices('individualDiagnosis.side', ['左側', '右側', '両側'])}
+                  {context.hasNeckMobilityQuestions ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 首を動かすことができますか？以下の6方向について、それぞれ確認してください。</Text>
+                    {neckDirections.map((direction, directionIndex) => {
+                      const key = `individualDiagnosis.neck.${direction}`;
+                      const answer = questionnaireAnswers[key];
+                      return <View key={direction} style={styles.questionnaireMeasurement}>
+                        <Text style={styles.questionnaireMeasurementLabel}>{directionIndex + 1}. {direction}</Text>
+                        {renderDiagnosisChoices(key, movementAnswers)}
+                        {answer === '動かしにくい' ? <View style={styles.additionalConcernBlock}>
+                          <Text style={styles.questionnaireMeasurementLabel}>動かしにくい方向を選択してください。</Text>
+                          {renderDiagnosisChoices(`${key}.difficultyDirection`, neckDirections)}
+                        </View> : null}
+                        {answer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
+                          <Text style={styles.questionnaireMeasurementLabel}>痛みの部位を入力してください。</Text>
+                          <TextInput onChangeText={(value) => setQuestionnaireAnswer(`${key}.painPart`, value)} placeholder="例：首、肩" placeholderTextColor={colors.subText} style={styles.questionnaireFreeTextInput} value={questionnaireAnswers[`${key}.painPart`] ?? ''} />
+                        </View> : null}
+                      </View>;
+                    })}
                   </View> : null}
-                  {context.hasNeckShoulderQuestions ? <>
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.questionnaireMeasurementLabel}>首を前後・左右へ傾けることができますか？</Text>
-                      {renderDiagnosisChoices('individualDiagnosis.neckMovement', ['できる', 'できない'])}
-                    </View>
-                    {questionnaireAnswers['individualDiagnosis.neckMovement'] === 'できない' ? <View style={styles.fieldBlock}>
-                      <Text style={styles.questionnaireMeasurementLabel}>どの方向で痛みますか？（複数選択）</Text>
-                      {renderDiagnosisChoices('individualDiagnosis.neckPainDirections', ['前', '後ろ', '左', '右'], true)}
-                    </View> : null}
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.questionnaireMeasurementLabel}>両腕をどこまで上げられますか？</Text>
-                      {renderDiagnosisChoices('individualDiagnosis.armRaise', ['できない', 'お腹の位置まで挙げられる', '目の高さまで挙げられる', '耳元まで挙げられる'])}
-                    </View>
-                  </> : null}
-                  {context.hasKneeQuestions ? <>
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.questionnaireMeasurementLabel}>しゃがみ込みができますか？</Text>
-                      {renderDiagnosisChoices('individualDiagnosis.kneeSquat', ['できない', 'できる', '痛みがある'])}
-                    </View>
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.questionnaireMeasurementLabel}>階段の昇り降りはできますか？</Text>
-                      {renderDiagnosisChoices('individualDiagnosis.kneeStairs', ['できる', 'できない', '降りる時に痛い', '昇る時に痛い'])}
-                    </View>
-                  </> : null}
-                  {context.posturePartsToCheck.map((part) => <View key={part} style={styles.fieldBlock}>
-                    <Text style={styles.questionnaireMeasurementLabel}>{part}の姿勢を自分で整えることができますか？</Text>
-                    {renderDiagnosisChoices(`individualDiagnosis.posture.${part}`, ['できる', '少しならできる', '難しい'])}
-                  </View>)}
-                  {context.flexibilityParts.map((part) => <View key={part} style={styles.fieldBlock}>
-                    <Text style={styles.questionnaireMeasurementLabel}>{part}はどの程度動かしにくいですか？</Text>
-                    {renderDiagnosisChoices(`individualDiagnosis.flexibility.${part}`, ['問題なく動かせる', '少し動かしにくい', '強く動かしにくい'])}
-                  </View>)}
+                  {context.hasTrunkMobilityQuestions ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 立った状態で、身体を前後に動かすことができますか？</Text>
+                    {trunkDirections.map((direction, directionIndex) => {
+                      const key = `individualDiagnosis.trunk.${direction}`;
+                      const answer = questionnaireAnswers[key];
+                      return <View key={direction} style={styles.questionnaireMeasurement}>
+                        <Text style={styles.questionnaireMeasurementLabel}>{directionIndex + 1}. {direction}</Text>
+                        {renderDiagnosisChoices(key, movementAnswers)}
+                        {answer === '動かしにくい' ? <View style={styles.additionalConcernBlock}>
+                          <Text style={styles.questionnaireMeasurementLabel}>動かしにくい方向を選択してください。</Text>
+                          {renderDiagnosisChoices(`${key}.difficultyDirection`, trunkDirections)}
+                        </View> : null}
+                        {answer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
+                          <Text style={styles.questionnaireMeasurementLabel}>痛みの部位を入力してください。</Text>
+                          <TextInput onChangeText={(value) => setQuestionnaireAnswer(`${key}.painPart`, value)} placeholder="痛みの部位を入力" placeholderTextColor={colors.subText} style={styles.questionnaireFreeTextInput} value={questionnaireAnswers[`${key}.painPart`] ?? ''} />
+                        </View> : null}
+                      </View>;
+                    })}
+                  </View> : null}
+                  {context.hasArmRaiseQuestions ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 立った状態で、腕をどこまで上げることができますか？右腕・左腕をそれぞれ確認してください。</Text>
+                    {['右腕', '左腕'].map((side, sideIndex) => {
+                      const levelKey = `individualDiagnosis.armRaise.${side}`;
+                      return <View key={side} style={styles.questionnaireMeasurement}>
+                        <Text style={styles.questionnaireMeasurementLabel}>{sideIndex + 1}. {side}</Text>
+                        {renderDiagnosisChoices(levelKey, armLevels)}
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>動作中に痛みはありますか？</Text>
+                        {renderDiagnosisChoices(`${levelKey}.pain`, ['はい', 'いいえ'])}
+                      </View>;
+                    })}
+                  </View> : null}
+                  {context.hasWallGapQuestion ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 壁に背中をつけて立ったとき、腰と壁の間にどのくらい隙間がありますか？</Text>
+                    {renderDiagnosisChoices('individualDiagnosis.wallGap', ['隙間がほとんどない', '手のひら1枚程度', '拳1個程度', '分からない'])}
+                  </View> : null}
+                  {context.hasLungeQuestions ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. ランジ姿勢をしたとき、後ろ脚側の股関節前面・足首に突っ張り感はありますか？右脚・左脚をそれぞれ確認してください。</Text>
+                    {['右脚', '左脚'].map((side, sideIndex) => <View key={side} style={styles.questionnaireMeasurement}>
+                      <Text style={styles.questionnaireMeasurementLabel}>{sideIndex + 1}. {side}</Text>
+                      {renderDiagnosisChoices(`individualDiagnosis.lunge.${side}`, lungeAnswers)}
+                    </View>)}
+                  </View> : null}
                 </View>;
               })() : null}
 
@@ -840,7 +1094,7 @@ export default function App() {
           {message ? <Text style={styles.message}>{message}</Text> : null}
           <Pressable accessibilityRole="button" onPress={handleRegistration} style={({ pressed }) => [styles.loginButton, pressed && styles.pressed]}><Text style={styles.loginButtonText}>登録する</Text></Pressable>
         </ScrollView>}
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingView>}
     </SafeAreaView>
   );
 }
@@ -848,6 +1102,21 @@ export default function App() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F7F5F0' }, content: { padding: 24, paddingBottom: 48 }, header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 26 }, eyebrow: { color: '#7A8378', fontSize: 11, fontWeight: '700', letterSpacing: 1.6 }, title: { color: '#21332C', fontSize: 32, fontWeight: '700', marginTop: 5 }, dateBadge: { backgroundColor: '#D8E4D6', width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' }, dateNumber: { color: '#21332C', fontSize: 20, fontWeight: '700' }, dateLabel: { color: '#607060', fontSize: 9, fontWeight: '700', letterSpacing: 1 }, progressPanel: { backgroundColor: '#21332C', borderRadius: 18, padding: 22, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 30 }, progressCopy: { flex: 1 }, progressLabel: { color: '#B8C8B9', fontSize: 10, fontWeight: '700', letterSpacing: 1.3 }, progressTitle: { color: '#FFFDF8', fontSize: 23, fontWeight: '700', marginTop: 10 }, progressDescription: { color: '#D0D8CE', fontSize: 13, marginTop: 8 }, progressCircle: { width: 76, height: 76, borderRadius: 38, borderWidth: 5, borderColor: '#D6A76C', alignItems: 'center', justifyContent: 'center', marginLeft: 12 }, progressValue: { color: '#FFFDF8', fontSize: 19, fontWeight: '700' }, progressUnit: { color: '#D0D8CE', fontSize: 10, marginTop: 2 }, sectionTitle: { color: '#21332C', fontSize: 20, fontWeight: '700', marginBottom: 14 }, exerciseCard: { backgroundColor: '#FFFDF8', borderRadius: 16, padding: 18, marginBottom: 14, borderWidth: 1, borderColor: '#E7E2D8' }, exerciseCardSelected: { borderColor: '#A3B89E' }, exerciseTopline: { flexDirection: 'row', alignItems: 'center' }, exerciseIndex: { color: '#D6A76C', fontSize: 14, fontWeight: '800', marginRight: 10 }, category: { color: '#7A8378', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }, completed: { color: '#56825D', fontSize: 11, fontWeight: '700', marginLeft: 'auto' }, exerciseTitle: { color: '#21332C', fontSize: 19, fontWeight: '700', marginTop: 12 }, exerciseDetail: { color: '#66716A', fontSize: 13, lineHeight: 20, marginTop: 7 }, exerciseFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 18 }, duration: { color: '#21332C', fontSize: 13, fontWeight: '700' }, actionButton: { backgroundColor: '#D8E4D6', borderRadius: 20, paddingHorizontal: 15, paddingVertical: 10 }, pressed: { opacity: 0.7 }, actionText: { color: '#35513B', fontSize: 12, fontWeight: '700' }, detailLink: { color: '#8A6B43', fontSize: 12, fontWeight: '700', marginTop: 16 }, checkinPanel: { backgroundColor: '#E9DED0', borderRadius: 16, padding: 20, marginTop: 16 }, sectionEyebrow: { color: '#8A6B43', fontSize: 10, fontWeight: '700', letterSpacing: 1.3 }, checkinTitle: { color: '#3A332A', fontSize: 19, fontWeight: '700', marginTop: 9 }, checkinDescription: { color: '#71675A', fontSize: 12, lineHeight: 18, marginTop: 7 }, painRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 18 }, painButton: { width: 37, height: 37, borderRadius: 19, backgroundColor: '#F7F1EA', alignItems: 'center', justifyContent: 'center' }, painButtonSelected: { backgroundColor: '#3A332A' }, painText: { color: '#71675A', fontSize: 12, fontWeight: '700' }, painTextSelected: { color: '#FFFDF8' }, scaleLabel: { color: '#8B8174', fontSize: 9, marginTop: 8 },
   keyboardAvoidingView: { flex: 1 },
+  safetyBlockedContainer: { flex: 1 },
+  safetyBlockedContent: { alignItems: 'center', padding: 24, paddingBottom: 48 },
+  safetyBlockedCard: { alignItems: 'center', backgroundColor: '#FFFDF8', borderColor: '#E5CACA', borderRadius: 16, borderWidth: 1, maxWidth: 520, paddingHorizontal: 24, paddingVertical: 32, width: '100%' },
+  safetyBlockedTitle: { color: '#21332C', fontSize: 24, fontWeight: '700', marginTop: 12 },
+  safetyBlockedText: { color: '#C0392B', fontSize: 18, fontWeight: '700', lineHeight: 28, marginTop: 16, textAlign: 'center' },
+  safetyReturnButton: { alignItems: 'center', backgroundColor: '#78B7C5', borderRadius: 8, marginTop: 24, maxWidth: 520, paddingHorizontal: 24, paddingVertical: 14, width: '100%' },
+  safetyReturnButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  safetyNotice: { backgroundColor: '#FFF8E8', borderColor: '#E8D7A5', borderRadius: 8, borderWidth: 1, marginBottom: 16, padding: 14 },
+  safetyNoticeText: { color: '#6D6247', fontSize: 13, lineHeight: 20 },
+  hypertensionQuestionSpacing: { marginTop: 18 },
+  hypertensionBloodPressureRow: { flexDirection: 'row', gap: 10 },
+  hypertensionBloodPressureField: { flex: 1 },
+  hypertensionBloodPressureLabel: { color: colors.mainText, fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  hypertensionBloodPressureInput: { backgroundColor: '#FFFFFF', borderColor: colors.sub, borderRadius: 8, borderWidth: 1, color: colors.mainText, fontSize: 16, height: 48, paddingHorizontal: 12 },
+  hypertensionBloodPressureUnit: { color: colors.subText, fontSize: 11, marginTop: 5 },
   loginContent: { flex: 1 },
   signUpContent: { padding: 24, paddingBottom: 48 },
   signUpHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 34 },
@@ -960,6 +1229,7 @@ const styles = StyleSheet.create({
   posturePhoto: { alignSelf: 'center', borderRadius: 7, height: 220, width: '100%' },
   questionnaireMeasurement: { flex: 1 },
   additionalConcernBlock: { backgroundColor: '#EAF4F0', borderColor: '#8FB9A4', borderRadius: 8, borderWidth: 1, marginBottom: 4, marginTop: 10, padding: 12 },
+  individualSectionTitle: { color: colors.mainText, fontSize: 14, fontWeight: '800', lineHeight: 21, marginBottom: 10 },
   questionnaireMeasurementLabel: { color: colors.mainText, fontSize: 12, fontWeight: '700', marginBottom: 6 },
   questionnaireMeasurementInputRow: { alignItems: 'center', flexDirection: 'row' },
   questionnaireMeasurementInput: { backgroundColor: '#FFFFFF', borderColor: colors.main, borderRadius: 7, borderWidth: 1, color: colors.mainText, flex: 1, fontSize: 14, height: 42, paddingHorizontal: 10 },
