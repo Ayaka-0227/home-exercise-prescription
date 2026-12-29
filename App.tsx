@@ -24,6 +24,10 @@ type DateField = 'birthYear' | 'birthMonth' | 'birthDay';
 
 type QuestionnaireAnswers = Record<string, string>;
 
+type SafetyClass = 'A' | 'B' | 'C';
+
+type ExerciseLoadLevel = 1 | 2 | 3 | 4 | 5;
+
 const questionnaireAnswersStorageKey = 'myreha.questionnaireAnswers';
 
 type QuestionnaireFieldConfig = {
@@ -52,6 +56,35 @@ const colors = {
 } as const;
 
 const individualDiagnosisPageId = 'individualDiagnosis';
+const sitUpQuestionKey = 'physicalCheck.4';
+const sitUpLevelKey = 'physicalCheck.sitUpLevel';
+const neckConditions = [
+  '頚椎症',
+  '頚椎椎間板ヘルニア',
+  '頚部脊柱管狭窄症',
+  '頚椎症性神経根症',
+  '頚椎症性脊髄症',
+  '頚椎後縦靱帯骨化症',
+  'OPLL',
+  '脊髄圧迫',
+  '頚椎すべり症',
+  '頚椎不安定症',
+  '頚椎圧迫骨折',
+  '頚髄損傷',
+  '頚椎損傷',
+] as const;
+const backConditions = [
+  '腰椎椎間板ヘルニア',
+  '腰部脊柱管狭窄症',
+  '腰椎分離症',
+  '腰椎分離すべり症',
+  '腰痛',
+  '胸椎圧迫骨折',
+  '腰椎圧迫骨折',
+  '腰椎側弯症',
+  '圧迫骨折',
+  '脊柱管狭窄症',
+] as const;
 
 const questionnaireItems: readonly QuestionnaireItem[] = [
   {
@@ -66,15 +99,15 @@ const questionnaireItems: readonly QuestionnaireItem[] = [
       { id: 'dailySteps', label: '1日の歩数', optional: true, unit: '歩', keyboardType: 'number-pad' },
     ],
   },
-  { id: 'medicalHistory', title: '既往歴・医療情報', kind: 'multiSelect', options: ['高血圧', '糖尿病', '心疾患', '手術歴', '特になし'] },
+  { id: 'medicalHistory', title: '既往歴・医療情報', kind: 'multiSelect', options: ['高血圧', '糖尿病', '心疾患', '骨折歴', '特になし'] },
   {
     id: 'body', title: '身体の悩み', kind: 'multiSelect', options: ['肩こり', '姿勢', '体力低下', '体重増加', '柔軟性の低下', '特になし'],
     postureParts: ['ストレートネック', '猫背', '反り腰'],
-    flexibilityParts: ['肩関節', '股関節', '足関節', 'その他'],
+    flexibilityParts: ['肩関節', '股関節', '足関節'],
   },
   {
     id: 'pain', title: '痛みについて', kind: 'painDetail',
-    parts: ['首・肩', '腰', '膝', '股関節', 'その他'],
+    parts: ['首・肩', '腰', '股関節', '膝', 'その他'],
     intensityLevels: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
     timings: ['安静時', '動作時', '朝方', '夕方以降', '常に'],
   },
@@ -94,20 +127,17 @@ const questionnaireItems: readonly QuestionnaireItem[] = [
       '医師から心臓に問題があると言われたことがありますか？',
       '運動をすると息切れしたり、胸部に痛みを感じたりしますか？',
       '身体を動かしていない時に胸部の痛みを感じたり、不整脈を感じたりすることがありますか？',
-      '「立ちくらみ」や「眩暈」がしたり、意識を失ったことがありますか？',
-      '家族に原因不明で突然なくなった人がいますか？',
-      '医師から足腰に障害があると言われたことがありますか？（脊柱管狭窄症や変形性膝関節症、変形性股関節症などと診断されたことがある場合も含みます）',
       '運動すると足腰の痛みが悪化しますか？',
       '医師から運動を制限されていますか？',
-      '骨折などで手術を受けたことがありますか？',
     ],
   },
   {
     id: 'physicalCheck', title: '身体機能チェック', kind: 'checklist', questions: [
-      '5分以上続けて歩くことができる',
+      '10分以上歩くことができる',
       '手すりなしで階段の昇り降りができる',
       '片足立ちで10秒以上バランスを保てる',
       'しゃがんだ姿勢から自力で立ち上がれる',
+      '仰向けで両膝を曲げた状態から、上体を起こすことができる',
     ],
     photos: [
       { id: 'front', label: '正面を撮影してください' },
@@ -140,7 +170,7 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
-  const [screen, setScreen] = useState<'login' | 'signUp' | 'questionnaire'>('login');
+  const [screen, setScreen] = useState<'login' | 'signUp' | 'questionnaire' | 'exercisePlan'>('login');
   const [registration, setRegistration] = useState<RegistrationFields>({
     birthDay: '', birthMonth: '', birthYear: '', email: '', emailConfirmation: '', firstName: '', firstNameKana: '', lastName: '', lastNameKana: '', password: '', passwordConfirmation: '',
   });
@@ -157,11 +187,42 @@ export default function App() {
   const selectedQuestionnaireItem = selectedQuestionnaireItemId === individualDiagnosisPageId
     ? individualDiagnosisItem
     : questionnaireItems.find((item) => item.id === selectedQuestionnaireItemId);
+  const hasFractureHistory = (questionnaireAnswers['medicalHistory.options']?.split('|') ?? []).includes('骨折歴');
+  const fracturePart = hasFractureHistory ? questionnaireAnswers['medicalHistory.fracture.part'] : undefined;
+  const hasFractureSurgery = hasFractureHistory
+    && questionnaireAnswers['medicalHistory.fracture.surgery'] === 'はい';
+  const fractureSurgeryPart = hasFractureSurgery ? fracturePart : undefined;
+  const medicalHistoryText = (questionnaireAnswers['medicalHistory.other'] ?? '')
+    .normalize('NFKC').replace(/\s/g, '').replace(/頸/g, '頚').replace(/靭/g, '靱').toUpperCase();
+  const hasNeckCondition = neckConditions.some((condition) => medicalHistoryText.includes(condition));
+  const hasBackCondition = backConditions.some((condition) => medicalHistoryText.includes(condition));
+  const hideSitUpQuestion = fracturePart === '腰' || fractureSurgeryPart === '首' || hasNeckCondition || hasBackCondition;
 
   useEffect(() => {
     AsyncStorage.getItem(questionnaireAnswersStorageKey).then((storedAnswers) => {
       if (storedAnswers) {
-        setQuestionnaireAnswers(JSON.parse(storedAnswers) as QuestionnaireAnswers);
+        const parsedAnswers = JSON.parse(storedAnswers) as QuestionnaireAnswers;
+        const medicalHistory = parsedAnswers['medicalHistory.options']?.split('|') ?? [];
+        if (medicalHistory.includes('手術歴')) {
+          parsedAnswers['medicalHistory.options'] = medicalHistory.filter((option) => option !== '手術歴').join('|');
+          parsedAnswers['medicalHistory.previousSurgerySelected'] = 'true';
+          parsedAnswers['medicalHistory.fractureReviewRequired'] = 'true';
+        }
+        const footPainAnswer = parsedAnswers['safety.6'];
+        const exerciseLimitAnswer = parsedAnswers['safety.7'];
+        delete parsedAnswers['safety.3'];
+        delete parsedAnswers['safety.4'];
+        delete parsedAnswers['safety.5'];
+        delete parsedAnswers['safety.6'];
+        delete parsedAnswers['safety.7'];
+        delete parsedAnswers['safety.8'];
+        if (footPainAnswer !== undefined) {
+          parsedAnswers['safety.3'] = footPainAnswer;
+        }
+        if (exerciseLimitAnswer !== undefined) {
+          parsedAnswers['safety.4'] = exerciseLimitAnswer;
+        }
+        setQuestionnaireAnswers(parsedAnswers);
       }
       setIsQuestionnaireLoaded(true);
     }).catch(() => setIsQuestionnaireLoaded(true));
@@ -220,12 +281,78 @@ export default function App() {
 
   const setQuestionnaireAnswer = (key: string, value: string) => {
     setQuestionnaireAnswers((current) => {
+      if (key === sitUpQuestionKey) {
+        const next = { ...current };
+        if (current[key] === value) {
+          delete next[key];
+        } else {
+          next[key] = value;
+        }
+        delete next[sitUpLevelKey];
+        return next;
+      }
       if (current[key] === value) {
         const next = { ...current };
         delete next[key];
         return next;
       }
       return { ...current, [key]: value };
+    });
+  };
+
+  const setTrunkMobilityAnswer = (value: string) => {
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current };
+      if (current['individualDiagnosis.trunk'] === value) {
+        delete next['individualDiagnosis.trunk'];
+      } else {
+        next['individualDiagnosis.trunk'] = value;
+      }
+      delete next['individualDiagnosis.trunk.difficultyDirection'];
+      delete next['individualDiagnosis.trunk.painDirection'];
+      return next;
+    });
+  };
+
+  const setNeckMobilityAnswer = (value: string) => {
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current };
+      if (current['individualDiagnosis.neck'] === value) {
+        delete next['individualDiagnosis.neck'];
+      } else {
+        next['individualDiagnosis.neck'] = value;
+      }
+      delete next['individualDiagnosis.neck.directions'];
+      return next;
+    });
+  };
+
+  const setLungeAnswer = (value: string) => {
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current };
+      if (current['individualDiagnosis.lunge'] === value) {
+        delete next['individualDiagnosis.lunge'];
+      } else {
+        next['individualDiagnosis.lunge'] = value;
+      }
+      delete next['individualDiagnosis.lunge.side'];
+      delete next['individualDiagnosis.lunge.右脚'];
+      delete next['individualDiagnosis.lunge.左脚'];
+      return next;
+    });
+  };
+
+  const setArmRaiseAnswer = (value: string) => {
+    setQuestionnaireAnswers((current) => {
+      const next = { ...current };
+      if (current['individualDiagnosis.armRaise'] === value) {
+        delete next['individualDiagnosis.armRaise'];
+      } else {
+        next['individualDiagnosis.armRaise'] = value;
+      }
+      delete next['individualDiagnosis.armRaise.pain'];
+      delete next['individualDiagnosis.armRaise.side'];
+      return next;
     });
   };
 
@@ -270,27 +397,34 @@ export default function App() {
 
   const getIndividualDiagnosisContext = () => {
     const bodyOptions = questionnaireAnswers['body.options']?.split('|') ?? [];
-    const postureParts = questionnaireAnswers['body.postureParts']?.split('|') ?? [];
-    const flexibilityParts = questionnaireAnswers['body.flexibilityParts']?.split('|') ?? [];
+    const postureParts = bodyOptions.includes('姿勢') ? questionnaireAnswers['body.postureParts']?.split('|') ?? [] : [];
+    const flexibilityParts = bodyOptions.includes('柔軟性の低下') ? questionnaireAnswers['body.flexibilityParts']?.split('|') ?? [] : [];
+    const painParts = getPainPresence('pain') === 'はい'
+      ? questionnaireAnswers['pain.part']?.split('|') ?? []
+      : [];
     const hasShoulderConcern = bodyOptions.includes('肩こり');
     const hasStraightNeck = postureParts.includes('ストレートネック');
     const hasRoundBack = postureParts.includes('猫背');
-    const hasKyphosis = postureParts.includes('反り腰');
+    const hasSwayBack = postureParts.includes('反り腰');
     const hasShoulderFlexibility = flexibilityParts.includes('肩関節');
     const hasHipFlexibility = flexibilityParts.includes('股関節');
     const hasAnkleFlexibility = flexibilityParts.includes('足関節');
+    const hasHipSurgery = fractureSurgeryPart === '股関節';
+    const hasShoulderOrNeckPain = painParts.includes('首・肩');
+    const hasHipPain = painParts.includes('股関節');
+    const hasLowBackPain = painParts.includes('腰');
 
-    const hasNeckMobilityQuestions = hasShoulderConcern || hasStraightNeck || hasRoundBack || hasShoulderFlexibility;
-    const hasTrunkMobilityQuestions = hasRoundBack || hasKyphosis;
-    const hasArmRaiseQuestions = hasShoulderConcern || hasStraightNeck || hasRoundBack || hasKyphosis || hasShoulderFlexibility;
-    const hasWallGapQuestion = hasRoundBack || hasKyphosis || hasHipFlexibility;
-    const hasLungeQuestions = hasRoundBack || hasKyphosis || hasHipFlexibility || hasAnkleFlexibility;
+    const hasArmRaiseQuestions = hasShoulderConcern || hasStraightNeck || hasShoulderFlexibility || hasShoulderOrNeckPain;
+    const hasNeckMobilityQuestions = hasArmRaiseQuestions && fracturePart !== '首' && !hasNeckCondition;
+    const hasWallGapQuestion = hasRoundBack || hasSwayBack || hasHipFlexibility || hasAnkleFlexibility || hasLowBackPain;
+    const hasTrunkMobilityQuestions = hasWallGapQuestion && fracturePart !== '腰' && !hasBackCondition;
+    const hasLungeQuestion = hasHipPain || hasHipSurgery || hasHipFlexibility || hasAnkleFlexibility;
 
     return {
       hasArmRaiseQuestions,
-      hasLungeQuestions,
+      hasLungeQuestion,
       hasNeckMobilityQuestions,
-      hasQuestions: hasNeckMobilityQuestions || hasTrunkMobilityQuestions || hasArmRaiseQuestions || hasWallGapQuestion || hasLungeQuestions,
+      hasQuestions: hasArmRaiseQuestions || hasWallGapQuestion || hasLungeQuestion,
       hasTrunkMobilityQuestions,
       hasWallGapQuestion,
     };
@@ -300,28 +434,148 @@ export default function App() {
     const context = getIndividualDiagnosisContext();
     if (!context.hasQuestions) return true;
 
-    const neckDirections = ['前に倒す', '後ろに反らす', '右に傾ける', '左に傾ける', '右に捩じる', '左に捩じる'];
-    const trunkDirections = ['前に倒す（前屈）', '後ろに反らす（後屈）'];
+    const neckAnswer = questionnaireAnswers['individualDiagnosis.neck'];
+    const isNeckAnswered = Boolean(neckAnswer)
+      && (neckAnswer === '問題なく動かせる'
+        || neckAnswer === 'ほとんど動かせない'
+        || Boolean(questionnaireAnswers['individualDiagnosis.neck.directions']));
+    const trunkAnswer = questionnaireAnswers['individualDiagnosis.trunk'];
+    const isTrunkAnswered = Boolean(trunkAnswer)
+      && (trunkAnswer !== '動かしにくい' || Boolean(questionnaireAnswers['individualDiagnosis.trunk.difficultyDirection']))
+      && (trunkAnswer !== '痛みがある' || Boolean(questionnaireAnswers['individualDiagnosis.trunk.painDirection']));
+    const lungeAnswer = questionnaireAnswers['individualDiagnosis.lunge'];
+    const isLungeAnswered = Boolean(lungeAnswer)
+      && (!['少し突っ張る', '強く突っ張る', '痛みがある'].includes(lungeAnswer)
+        || Boolean(questionnaireAnswers['individualDiagnosis.lunge.side']));
 
-    const isMovementAnswered = (directions: readonly string[], prefix: string) => directions.every((direction) => {
-      const answer = questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}`];
-      if (!answer) return false;
-      if (answer === '動かしにくい') return Boolean(questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.difficultyDirection`] || questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.difficultyDirectionText`]?.trim());
-      if (answer === '痛みがある') return Boolean(questionnaireAnswers[`individualDiagnosis.${prefix}.${direction}.painPart`]?.trim());
-      return true;
-    });
+    const armLevel = questionnaireAnswers['individualDiagnosis.armRaise'];
+    const armPain = questionnaireAnswers['individualDiagnosis.armRaise.pain'];
+    const isArmAnswered = Boolean(armLevel)
+      && (armPain !== 'はい' || Boolean(questionnaireAnswers['individualDiagnosis.armRaise.side']))
+      && Boolean(armPain);
 
-    const armAnswers = ['右腕', '左腕'].every((side) => {
-      const level = questionnaireAnswers[`individualDiagnosis.armRaise.${side}`];
-      const pain = questionnaireAnswers[`individualDiagnosis.armRaise.${side}.pain`];
-      return Boolean(level && pain);
-    });
-
-    return (!context.hasNeckMobilityQuestions || isMovementAnswered(neckDirections, 'neck'))
-      && (!context.hasTrunkMobilityQuestions || isMovementAnswered(trunkDirections, 'trunk'))
-      && (!context.hasArmRaiseQuestions || armAnswers)
+    return (!context.hasNeckMobilityQuestions || isNeckAnswered)
+      && (!context.hasTrunkMobilityQuestions || isTrunkAnswered)
+      && (!context.hasArmRaiseQuestions || isArmAnswered)
       && (!context.hasWallGapQuestion || Boolean(questionnaireAnswers['individualDiagnosis.wallGap']))
-      && (!context.hasLungeQuestions || ['右脚', '左脚'].every((side) => Boolean(questionnaireAnswers[`individualDiagnosis.lunge.${side}`])));
+      && (!context.hasLungeQuestion || isLungeAnswered);
+  };
+
+  const getSafetyAndExerciseLoad = (): { safetyClass: SafetyClass; exerciseLoadLevel: ExerciseLoadLevel } => {
+    const safetyItem = questionnaireItems.find((item) => item.id === 'safety');
+    const hasSafetyBlockAnswer = Boolean(
+      safetyItem?.kind === 'checklist'
+      && safetyItem.questions.some((_, index) => questionnaireAnswers[`safety.${index}`] === 'はい'),
+    );
+
+    const medicalHistory = questionnaireAnswers['medicalHistory.options']?.split('|') ?? [];
+    let medicalSafetyClass: SafetyClass = 'A';
+    let medicalSafetyRank: 1 | 2 | 3 = 1;
+
+    const promoteSafetyClass = (rank: SafetyClass) => {
+      if (rank === 'C') {
+        medicalSafetyClass = 'C';
+        medicalSafetyRank = 3;
+      }
+      if (rank === 'B' && medicalSafetyRank < 3) {
+        medicalSafetyClass = 'B';
+        medicalSafetyRank = 2;
+      }
+    };
+
+    if (medicalHistory.includes('高血圧')) {
+      const systolic = Number(questionnaireAnswers['medicalHistory.hypertension.systolic'] ?? '0');
+      const diastolic = Number(questionnaireAnswers['medicalHistory.hypertension.diastolic'] ?? '0');
+
+      if (Number.isFinite(systolic) && systolic >= 160
+        || Number.isFinite(diastolic) && diastolic >= 100) {
+        promoteSafetyClass('C');
+      } else if (
+        Number.isFinite(systolic) && systolic >= 140
+        || Number.isFinite(diastolic) && diastolic >= 90
+      ) {
+        promoteSafetyClass('B');
+      }
+
+      if (questionnaireAnswers['medicalHistory.hypertension.highPersistent'] === 'はい') {
+        promoteSafetyClass('B');
+      }
+      if (questionnaireAnswers['medicalHistory.hypertension.symptoms'] === 'はい') {
+        promoteSafetyClass('C');
+      }
+    }
+
+    if (medicalHistory.includes('心疾患')) {
+      if (questionnaireAnswers['medicalHistory.heartDisease.chestSymptoms'] === 'はい'
+        || questionnaireAnswers['medicalHistory.heartDisease.exerciseSyncope'] === 'はい') {
+        promoteSafetyClass('C');
+      }
+      if (questionnaireAnswers['medicalHistory.heartDisease.dyspnea'] === 'はい'
+        || questionnaireAnswers['medicalHistory.heartDisease.palpitations'] === 'はい') {
+        promoteSafetyClass('B');
+      }
+    }
+
+    if (hasFractureSurgery
+      && questionnaireAnswers['medicalHistory.fracture.pain'] === 'はい') {
+      promoteSafetyClass('B');
+    }
+
+    if (hasSafetyBlockAnswer) {
+      medicalSafetyClass = 'C';
+      medicalSafetyRank = 3;
+    }
+
+    const painIntensity = Number(questionnaireAnswers['pain.intensity'] ?? '0');
+    const hasPain = getPainPresence('pain') === 'はい';
+    const hasIndividualPainOrLimitation =
+      questionnaireAnswers['individualDiagnosis.neck'] === '痛みがある'
+      || questionnaireAnswers['individualDiagnosis.neck'] === 'ほとんど動かせない'
+      || questionnaireAnswers['individualDiagnosis.trunk'] === '痛みがある'
+      || questionnaireAnswers['individualDiagnosis.trunk'] === '動かしにくい'
+      || questionnaireAnswers['individualDiagnosis.armRaise.pain'] === 'はい'
+      || questionnaireAnswers['individualDiagnosis.lunge'] === '強く突っ張る'
+      || questionnaireAnswers['individualDiagnosis.lunge'] === '痛みがある'
+      || questionnaireAnswers['individualDiagnosis.lunge'] === '動作が難しい';
+
+    const bodyOptions = questionnaireAnswers['body.options']?.split('|') ?? [];
+    const physicalFunctionFailures = [
+      questionnaireAnswers['physicalCheck.0'],
+      questionnaireAnswers['physicalCheck.1'],
+      questionnaireAnswers['physicalCheck.2'],
+      questionnaireAnswers['physicalCheck.3'],
+    ].filter((answer) => answer === 'いいえ').length;
+    const hasConditionRisk = hasPain
+      || hasIndividualPainOrLimitation
+      || physicalFunctionFailures >= 1
+      || bodyOptions.includes('体力低下');
+
+    const conditionNeedsB = hasPain && painIntensity >= 7
+      || hasIndividualPainOrLimitation
+      || physicalFunctionFailures >= 2
+      || hasConditionRisk;
+    const conditionSafetyRank = conditionNeedsB ? 2 : 1;
+    const finalSafetyRank = Math.max(medicalSafetyRank, conditionSafetyRank);
+    const conditionalSafetyClass: SafetyClass = finalSafetyRank === 3 ? 'C' : finalSafetyRank === 2 ? 'B' : 'A';
+
+    let exerciseLoadLevel: ExerciseLoadLevel = 3;
+    if (conditionalSafetyClass === 'C') {
+      exerciseLoadLevel = 1;
+    } else if (hasPain && painIntensity >= 7 || hasIndividualPainOrLimitation || physicalFunctionFailures >= 3) {
+      exerciseLoadLevel = 1;
+    } else if (hasPain && painIntensity >= 4 || physicalFunctionFailures >= 2) {
+      exerciseLoadLevel = 2;
+    } else if (physicalFunctionFailures >= 1 || questionnaireAnswers['exercise'] === 'ほとんどしていない') {
+      exerciseLoadLevel = 2;
+    } else if (questionnaireAnswers['exercise'] === '週に1〜2回') {
+      exerciseLoadLevel = 3;
+    } else if (questionnaireAnswers['exercise'] === '週に3回以上') {
+      exerciseLoadLevel = 4;
+    } else if (questionnaireAnswers['exercise'] === '毎日している') {
+      exerciseLoadLevel = 5;
+    }
+
+    return { safetyClass: conditionalSafetyClass, exerciseLoadLevel };
   };
 
   const toggleMultiSelectOption = (itemId: string, option: string) => {
@@ -366,6 +620,7 @@ export default function App() {
       case 'multiSelect': {
         const selected = questionnaireAnswers[`${item.id}.options`];
         const other = questionnaireAnswers[`${item.id}.other`];
+        if (item.id === 'medicalHistory' && questionnaireAnswers['medicalHistory.fractureReviewRequired'] === 'true') return false;
         if (!selected && !other?.trim()) return false;
         if (item.id === 'medicalHistory' && selected?.split('|').includes('高血圧')) {
           const hypertensionAnswered = Boolean(
@@ -405,22 +660,21 @@ export default function App() {
           );
           if (!heartDiseaseAnswered) return false;
         }
-        if (item.id === 'medicalHistory' && selected?.split('|').includes('手術歴')) {
-          const surgeryHistoryAnswered = Boolean(
-            questionnaireAnswers['medicalHistory.surgery.part']
-            && questionnaireAnswers['medicalHistory.surgery.details']?.trim()
-            && questionnaireAnswers['medicalHistory.surgery.timing']
-            && questionnaireAnswers['medicalHistory.surgery.followUp']
-            && questionnaireAnswers['medicalHistory.surgery.pain']
-            && questionnaireAnswers['medicalHistory.surgery.exercisePermission'],
+        if (item.id === 'medicalHistory' && selected?.split('|').includes('骨折歴')) {
+          const fractureHistoryAnswered = Boolean(
+            questionnaireAnswers['medicalHistory.fracture.part']
+            && questionnaireAnswers['medicalHistory.fracture.surgery']
+            && questionnaireAnswers['medicalHistory.fracture.followUp']
+            && questionnaireAnswers['medicalHistory.fracture.pain'],
           );
-          if (!surgeryHistoryAnswered) return false;
+          if (!fractureHistoryAnswered) return false;
         }
         if (item.postureParts && selected?.split('|').includes('姿勢') && !questionnaireAnswers[`${item.id}.postureParts`]) {
           return false;
         }
         if (item.flexibilityParts && selected?.split('|').includes('柔軟性の低下')) {
-          return Boolean(questionnaireAnswers[`${item.id}.flexibilityParts`]);
+          const selectedParts = questionnaireAnswers[`${item.id}.flexibilityParts`]?.split('|') ?? [];
+          return item.flexibilityParts.some((part) => selectedParts.includes(part));
         }
         return true;
       }
@@ -430,7 +684,7 @@ export default function App() {
         if (presence !== 'はい') return false;
         const timing = questionnaireAnswers[`${item.id}.timing`];
         return Boolean(
-          questionnaireAnswers[`${item.id}.part`]
+          questionnaireAnswers[`${item.id}.part`]?.trim()
           && questionnaireAnswers[`${item.id}.side`]
           && questionnaireAnswers[`${item.id}.intensity`]
           && timing
@@ -440,13 +694,111 @@ export default function App() {
         );
       }
       case 'checklist':
-        return item.questions.every((_, index) => Boolean(questionnaireAnswers[`${item.id}.${index}`]))
+        return item.questions.every((_, index) => {
+          const questionKey = `${item.id}.${index}`;
+          return (questionKey === sitUpQuestionKey && hideSitUpQuestion) || Boolean(questionnaireAnswers[questionKey]);
+        })
+          && (item.id !== 'physicalCheck' || hideSitUpQuestion || questionnaireAnswers[sitUpQuestionKey] !== 'はい' || Boolean(questionnaireAnswers[sitUpLevelKey]))
           && (!item.photos
             || questionnaireAnswers[`${item.id}.photosLater`] === 'true'
             || item.photos.every((photo) => Boolean(questionnaireAnswers[`${item.id}.${photo.id}`])));
       default:
         return false;
     }
+  };
+
+  const getExercisePlan = () => {
+    const { safetyClass, exerciseLoadLevel } = getSafetyAndExerciseLoad();
+    const bodyOptions = questionnaireAnswers['body.options']?.split('|') ?? [];
+    const postureParts = questionnaireAnswers['body.postureParts']?.split('|') ?? [];
+    const flexibilityParts = questionnaireAnswers['body.flexibilityParts']?.split('|') ?? [];
+    const surgeryRestrictions: { category: string; title: string; detail: string; duration: string }[] = [];
+
+    if (fractureSurgeryPart === '首') {
+      surgeryRestrictions.push({
+        category: '手術歴',
+        title: '首を曲げる・反る・捩じる動作を避ける',
+        detail: '首への負担が高まる首屈曲、首後屈、首回旋を行わないでください。',
+        duration: '運動中も確認',
+      });
+    } else if (fractureSurgeryPart === '腰') {
+      surgeryRestrictions.push({
+        category: '手術歴',
+        title: '腰を曲げる・反る・捩じる動作を避ける',
+        detail: '腰屈曲、腰後屈、腰回旋が生じる運動は行わないでください。',
+        duration: '運動中も確認',
+      });
+    } else if (fractureSurgeryPart === '股関節') {
+      surgeryRestrictions.push({
+        category: '手術歴',
+        title: '股関節内旋を避ける',
+        detail: '膝やつま先が内側へ向かう股関節内旋を生じないよう、脚の向きを一定に保ちます。',
+        duration: '運動中も確認',
+      });
+    }
+
+    if (safetyClass === 'C') {
+      return [
+        { category: '安全確認', title: '運動は保留', detail: '運動を始める前に、かかりつけ医または医療機関へ相談してください。', duration: '相談を優先' },
+        { category: '確認事項', title: '症状の記録', detail: '胸の痛み、息切れ、めまい、痛みやしびれがあれば記録してお伝えください。', duration: '記録する' },
+        ...surgeryRestrictions,
+      ];
+    }
+
+    const menus: { category: string; title: string; detail: string; duration: string }[] = [
+      {
+        category: 'ウォームアップ',
+        title: '椅子座位での呼吸と軽い体操',
+        detail: '鼻からゆっくり吸い、口から吐く呼吸を5回。肩をゆっくり回します。',
+        duration: '5分',
+      },
+    ];
+
+    if (bodyOptions.includes('肩こり') || flexibilityParts.includes('肩関節')) {
+      menus.push({
+        category: '肩・首',
+        title: '壁押し／腕のゆっくり上げ下げ',
+        detail: '壁に両手を置き、痛みのない範囲で腕を上下に動かします。',
+        duration: exerciseLoadLevel <= 2 ? '1セット × 8回' : '2セット × 10回',
+      });
+    }
+
+    if (postureParts.includes('猫背') || postureParts.includes('反り腰') || bodyOptions.includes('姿勢')) {
+      menus.push({
+        category: '姿勢・体幹',
+        title: '椅子座位での胸を開く体操',
+        detail: '背筋を伸ばし、肩甲骨を軽く寄せます。反り腰がある場合は骨盤をゆっくり立てます。',
+        duration: exerciseLoadLevel <= 2 ? '1セット × 10回' : '2セット × 10回',
+      });
+    }
+
+    if (flexibilityParts.includes('股関節') || flexibilityParts.includes('足関節') || postureParts.includes('反り腰')) {
+      menus.push({
+        category: '下肢',
+        title: 'ランジ姿勢の軽いストレッチ',
+        detail: '手すりを持ち、痛みや強い突っ張りのない範囲で片脚ずつ後ろ脚を伸ばします。',
+        duration: '片脚20〜30秒',
+      });
+    }
+
+    if (menus.length === 1) {
+      menus.push({
+        category: '全身',
+        title: '室内ウォーキング',
+        detail: '安全な場所をゆっくり往復し、息が弾みすぎないペースで歩きます。',
+        duration: exerciseLoadLevel <= 2 ? '5分' : exerciseLoadLevel >= 4 ? '15分' : '10分',
+      });
+    }
+
+    menus.push({
+      category: 'クールダウン',
+      title: '座ってゆっくり呼吸',
+      detail: '動きを止めて足元を確認し、息を整えて終了します。',
+      duration: '5分',
+    });
+    menus.push(...surgeryRestrictions);
+
+    return menus;
   };
 
   const goToNextQuestionnaireItem = () => {
@@ -654,6 +1006,12 @@ export default function App() {
               </View> : null}
 
               {selectedQuestionnaireItem.kind === 'multiSelect' ? <>
+                {selectedQuestionnaireItem.id === 'medicalHistory' && questionnaireAnswers['medicalHistory.fractureReviewRequired'] === 'true' ? <View style={styles.fieldBlock}>
+                  <Text style={styles.questionnaireMeasurementLabel}>以前の手術歴は骨折歴に自動変換されません。既往歴の選択内容を確認してください。</Text>
+                  <Pressable accessibilityRole="button" onPress={() => setQuestionnaireAnswer('medicalHistory.fractureReviewRequired', 'true')} style={styles.answerButton}>
+                    <Text style={styles.answerButtonText}>既往歴の回答を確認しました</Text>
+                  </Pressable>
+                </View> : null}
                 <View style={styles.answerList}>
                   {selectedQuestionnaireItem.options.map((option) => {
                     const optionsKey = `${selectedQuestionnaireItem.id}.options`;
@@ -767,31 +1125,18 @@ export default function App() {
                         <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>過去に運動中に意識を失ったことがありますか？</Text>
                         {renderDiagnosisChoices('medicalHistory.heartDisease.exerciseSyncope', ['はい', 'いいえ'])}
                       </View> : null}
-                      {option === '手術歴' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
-                        <Text style={styles.questionnaireMeasurementLabel}>どの部位の手術を受けましたか？</Text>
-                        {renderDiagnosisChoices('medicalHistory.surgery.part', ['頭部', '首', '肩', '腕', '腰', '股関節', '膝', 'その他'])}
+                      {option === '骨折歴' && selectedQuestionnaireItem.id === 'medicalHistory' && isSelected ? <View style={[styles.questionnaireMeasurement, styles.additionalConcernBlock]}>
+                        <Text style={styles.questionnaireMeasurementLabel}>どの部位を骨折したことがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.fracture.part', ['首', '肩', '腕', '腰', '股関節', '膝', 'その他'])}
 
-                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>どのような手術を受けましたか？</Text>
-                        <TextInput
-                          multiline
-                          onChangeText={(value) => setQuestionnaireAnswer('medicalHistory.surgery.details', value)}
-                          placeholder="手術名や内容を入力してください"
-                          placeholderTextColor={colors.subText}
-                          style={styles.questionnaireFreeTextInput}
-                          value={questionnaireAnswers['medicalHistory.surgery.details'] ?? ''}
-                        />
-
-                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>手術を受けた時期はいつですか？</Text>
-                        {renderDiagnosisChoices('medicalHistory.surgery.timing', ['1か月以内', '1〜3か月', '3〜6か月', '6か月以上前'])}
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>手術したことがありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.fracture.surgery', ['はい', 'いいえ'])}
 
                         <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在も通院やリハビリを受けていますか？</Text>
-                        {renderDiagnosisChoices('medicalHistory.surgery.followUp', ['はい', 'いいえ'])}
+                        {renderDiagnosisChoices('medicalHistory.fracture.followUp', ['はい', 'いいえ'])}
 
-                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、手術した部位に痛みや違和感がありますか？</Text>
-                        {renderDiagnosisChoices('medicalHistory.surgery.pain', ['はい', 'いいえ'])}
-
-                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、運動を行う許可を医師から得ていますか？</Text>
-                        {renderDiagnosisChoices('medicalHistory.surgery.exercisePermission', ['はい', 'いいえ', '確認していない'])}
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.hypertensionQuestionSpacing]}>現在、骨折した部位に痛みや違和感がありますか？</Text>
+                        {renderDiagnosisChoices('medicalHistory.fracture.pain', ['はい', 'いいえ'])}
                       </View> : null}
                     </View>;
                   })}
@@ -812,9 +1157,13 @@ export default function App() {
                 {getPainPresence(selectedQuestionnaireItem.id) === 'はい' ? <>
                 <Text style={styles.questionnaireMeasurementLabel}>痛みの部位</Text>
                 <View style={styles.answerList}>
-                  {selectedQuestionnaireItem.parts.map((part) => <Pressable key={part} accessibilityRole="button" onPress={() => setQuestionnaireAnswer(`${selectedQuestionnaireItem.id}.part`, part)} style={[styles.answerButton, questionnaireAnswers[`${selectedQuestionnaireItem.id}.part`] === part && styles.answerButtonSelected]}>
-                    <Text style={[styles.answerButtonText, questionnaireAnswers[`${selectedQuestionnaireItem.id}.part`] === part && styles.answerButtonTextSelected]}>{part}</Text>
-                  </Pressable>)}
+                  {selectedQuestionnaireItem.parts.map((part) => {
+                    const selectedParts = questionnaireAnswers[`${selectedQuestionnaireItem.id}.part`]?.split('|') ?? [];
+                    const isSelected = selectedParts.includes(part);
+                    return <Pressable key={part} accessibilityRole="checkbox" accessibilityState={{ checked: isSelected }} onPress={() => toggleQuestionnaireList(`${selectedQuestionnaireItem.id}.part`, part)} style={[styles.answerButton, isSelected && styles.answerButtonSelected]}>
+                      <Text style={[styles.answerButtonText, isSelected && styles.answerButtonTextSelected]}>{part}</Text>
+                    </Pressable>;
+                  })}
                 </View>
                 <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>どちら側が痛いですか？</Text>
                 <View style={styles.answerList}>
@@ -861,75 +1210,147 @@ export default function App() {
 
               {selectedQuestionnaireItem.kind === 'individualDiagnosis' ? (() => {
                 const context = getIndividualDiagnosisContext();
+                const diagnosisResult = isIndividualDiagnosisAnswered() ? getSafetyAndExerciseLoad() : null;
+                const loadDescriptions: Record<ExerciseLoadLevel, string> = {
+                  1: 'レベル1：安全確認優先・低負荷から開始',
+                  2: 'レベル2：軽負荷',
+                  3: 'レベル3：標準負荷',
+                  4: 'レベル4：やや高負荷',
+                  5: 'レベル5：高負荷',
+                };
                 const movementAnswers = ['問題なく動かせる', '動かしにくい', '痛みがある', 'ほとんど動かせない'];
-                const neckDirections = ['前に倒す', '後ろに反らす', '右に傾ける', '左に傾ける', '右に捩じる', '左に捩じる'];
-                const trunkDirections = ['前に倒す（前屈）', '後ろに反らす（後屈）'];
+                const neckDirections = [
+                  { label: '前に倒す', icon: 'arrow-down' as const },
+                  { label: '後ろに反らす', icon: 'arrow-up' as const },
+                  { label: '右に傾ける', icon: 'arrow-forward' as const },
+                  { label: '左に傾ける', icon: 'arrow-back' as const },
+                  { label: '右に捩じる', icon: 'arrow-redo' as const },
+                  { label: '左に捩じる', icon: 'arrow-undo' as const },
+                ];
+                const neckAnswer = questionnaireAnswers['individualDiagnosis.neck'];
+                const selectedNeckDirections = questionnaireAnswers['individualDiagnosis.neck.directions']?.split('|') ?? [];
+                const trunkDirections = ['前に倒す（前屈）', '後ろに反らす（後屈）', '両方'];
+                const trunkAnswer = questionnaireAnswers['individualDiagnosis.trunk'];
                 const armLevels = ['お腹の高さまで', '胸・肩の高さまで', '目の高さまで', '耳の高さまで', '頭上まで完全に上げられる'];
+                const armLevel = questionnaireAnswers['individualDiagnosis.armRaise'];
+                const armPain = questionnaireAnswers['individualDiagnosis.armRaise.pain'];
                 const lungeAnswers = ['突っ張り感なし', '少し突っ張る', '強く突っ張る', '痛みがある', '動作が難しい'];
-                let sectionNumber = 0;
-                const nextSectionNumber = () => ++sectionNumber;
+                const lungeAnswer = questionnaireAnswers['individualDiagnosis.lunge'];
+                const visibleSections = [
+                  context.hasNeckMobilityQuestions && 'neck',
+                  context.hasTrunkMobilityQuestions && 'trunk',
+                  context.hasArmRaiseQuestions && 'arm',
+                  context.hasWallGapQuestion && 'wall',
+                  context.hasLungeQuestion && 'lunge',
+                ].filter(Boolean);
+                const sectionNumber = (section: string) => visibleSections.indexOf(section) + 1;
                 return <View style={styles.fieldList}>
                   {!context.hasQuestions ? <Text style={styles.checklistQuestion}>選択された痛み・悩みの部位に応じた追加質問はありません。</Text> : null}
                   {context.hasNeckMobilityQuestions ? <View style={styles.fieldBlock}>
-                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 首を動かすことができますか？以下の6方向について、それぞれ確認してください。</Text>
-                    {neckDirections.map((direction, directionIndex) => {
-                      const key = `individualDiagnosis.neck.${direction}`;
-                      const answer = questionnaireAnswers[key];
-                      return <View key={direction} style={styles.questionnaireMeasurement}>
-                        <Text style={styles.questionnaireMeasurementLabel}>{directionIndex + 1}. {direction}</Text>
-                        {renderDiagnosisChoices(key, movementAnswers)}
-                        {answer === '動かしにくい' ? <View style={styles.additionalConcernBlock}>
-                          <Text style={styles.questionnaireMeasurementLabel}>動かしにくい方向を選択してください。</Text>
-                          {renderDiagnosisChoices(`${key}.difficultyDirection`, neckDirections)}
-                        </View> : null}
-                        {answer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
-                          <Text style={styles.questionnaireMeasurementLabel}>痛みの部位を入力してください。</Text>
-                          <TextInput onChangeText={(value) => setQuestionnaireAnswer(`${key}.painPart`, value)} placeholder="例：首、肩" placeholderTextColor={colors.subText} style={styles.questionnaireFreeTextInput} value={questionnaireAnswers[`${key}.painPart`] ?? ''} />
-                        </View> : null}
-                      </View>;
-                    })}
+                    <Text style={styles.individualSectionTitle}>{sectionNumber('neck')}. 首を動かすことができますか？</Text>
+                    <View style={styles.answerList}>
+                      {movementAnswers.map((option) => {
+                        const isSelected = neckAnswer === option;
+                        return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: isSelected }} onPress={() => setNeckMobilityAnswer(option)} style={[styles.answerButton, isSelected && styles.answerButtonSelected]}>
+                          <Text style={[styles.answerButtonText, isSelected && styles.answerButtonTextSelected]}>{option}</Text>
+                        </Pressable>;
+                      })}
+                    </View>
+                    {neckAnswer && neckAnswer !== '問題なく動かせる' ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>該当する方向を選択してください（複数選択可）。</Text>
+                      <View style={styles.neckDirectionGrid}>
+                        {neckDirections.map((direction) => {
+                          const isSelected = selectedNeckDirections.includes(direction.label);
+                          return <Pressable key={direction.label} accessibilityRole="checkbox" accessibilityState={{ checked: isSelected }} onPress={() => toggleQuestionnaireList('individualDiagnosis.neck.directions', direction.label)} style={[styles.neckDirectionButton, isSelected && styles.neckDirectionButtonSelected]}>
+                            <Ionicons color={isSelected ? '#FFFFFF' : colors.mainText} name={direction.icon} size={26} />
+                            <Text style={[styles.neckDirectionText, isSelected && styles.neckDirectionTextSelected]}>{direction.label}</Text>
+                          </Pressable>;
+                        })}
+                      </View>
+                    </View> : null}
                   </View> : null}
                   {context.hasTrunkMobilityQuestions ? <View style={styles.fieldBlock}>
-                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 立った状態で、身体を前後に動かすことができますか？</Text>
-                    {trunkDirections.map((direction, directionIndex) => {
-                      const key = `individualDiagnosis.trunk.${direction}`;
-                      const answer = questionnaireAnswers[key];
-                      return <View key={direction} style={styles.questionnaireMeasurement}>
-                        <Text style={styles.questionnaireMeasurementLabel}>{directionIndex + 1}. {direction}</Text>
-                        {renderDiagnosisChoices(key, movementAnswers)}
-                        {answer === '動かしにくい' ? <View style={styles.additionalConcernBlock}>
-                          <Text style={styles.questionnaireMeasurementLabel}>動かしにくい方向を選択してください。</Text>
-                          {renderDiagnosisChoices(`${key}.difficultyDirection`, trunkDirections)}
-                        </View> : null}
-                        {answer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
-                          <Text style={styles.questionnaireMeasurementLabel}>痛みの部位を入力してください。</Text>
-                          <TextInput onChangeText={(value) => setQuestionnaireAnswer(`${key}.painPart`, value)} placeholder="痛みの部位を入力" placeholderTextColor={colors.subText} style={styles.questionnaireFreeTextInput} value={questionnaireAnswers[`${key}.painPart`] ?? ''} />
-                        </View> : null}
-                      </View>;
-                    })}
+                    <Text style={styles.individualSectionTitle}>{sectionNumber('trunk')}. 立った状態で、身体を前後に動かすことができますか？</Text>
+                    <View style={styles.answerList}>
+                      {movementAnswers.map((option) => {
+                        const isSelected = trunkAnswer === option;
+                        return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: isSelected }} onPress={() => setTrunkMobilityAnswer(option)} style={[styles.answerButton, isSelected && styles.answerButtonSelected]}>
+                          <Text style={[styles.answerButtonText, isSelected && styles.answerButtonTextSelected]}>{option}</Text>
+                        </Pressable>;
+                      })}
+                    </View>
+                    {trunkAnswer === '動かしにくい' ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>動かしにくい方向を選択してください。</Text>
+                      {renderDiagnosisChoices('individualDiagnosis.trunk.difficultyDirection', trunkDirections)}
+                    </View> : null}
+                    {trunkAnswer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>痛みがある方向を選択してください。</Text>
+                      {renderDiagnosisChoices('individualDiagnosis.trunk.painDirection', trunkDirections)}
+                    </View> : null}
                   </View> : null}
                   {context.hasArmRaiseQuestions ? <View style={styles.fieldBlock}>
-                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 立った状態で、腕をどこまで上げることができますか？右腕・左腕をそれぞれ確認してください。</Text>
-                    {['右腕', '左腕'].map((side, sideIndex) => {
-                      const levelKey = `individualDiagnosis.armRaise.${side}`;
-                      return <View key={side} style={styles.questionnaireMeasurement}>
-                        <Text style={styles.questionnaireMeasurementLabel}>{sideIndex + 1}. {side}</Text>
-                        {renderDiagnosisChoices(levelKey, armLevels)}
-                        <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>動作中に痛みはありますか？</Text>
-                        {renderDiagnosisChoices(`${levelKey}.pain`, ['はい', 'いいえ'])}
-                      </View>;
-                    })}
+                    <Text style={styles.individualSectionTitle}>{sectionNumber('arm')}. 立った状態で、腕をどこまで上げることができますか？</Text>
+                    <View style={styles.answerList}>
+                      {armLevels.map((level) => {
+                        const isSelected = armLevel === level;
+                        return <Pressable key={level} accessibilityRole="button" accessibilityState={{ selected: isSelected }} onPress={() => setArmRaiseAnswer(level)} style={[styles.answerButton, isSelected && styles.answerButtonSelected]}>
+                          <Text style={[styles.answerButtonText, isSelected && styles.answerButtonTextSelected]}>{level}</Text>
+                        </Pressable>;
+                      })}
+                    </View>
+                    {armLevel ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>動作中に痛みはありますか？</Text>
+                      {renderDiagnosisChoices('individualDiagnosis.armRaise.pain', ['はい', 'いいえ'])}
+                      {armPain === 'はい' ? <>
+                        <Text style={[styles.questionnaireMeasurementLabel, styles.painSectionSpacing]}>痛みのある腕を選択してください。</Text>
+                        {renderDiagnosisChoices('individualDiagnosis.armRaise.side', ['左腕', '右腕'], true)}
+                      </> : null}
+                    </View> : null}
                   </View> : null}
                   {context.hasWallGapQuestion ? <View style={styles.fieldBlock}>
-                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. 壁に背中をつけて立ったとき、腰と壁の間にどのくらい隙間がありますか？</Text>
+                    <Text style={styles.individualSectionTitle}>{sectionNumber('wall')}. 壁に背中をつけて立ったとき、腰と壁の間にどのくらい隙間がありますか？</Text>
                     {renderDiagnosisChoices('individualDiagnosis.wallGap', ['隙間がほとんどない', '手のひら1枚程度', '拳1個程度', '分からない'])}
                   </View> : null}
-                  {context.hasLungeQuestions ? <View style={styles.fieldBlock}>
-                    <Text style={styles.individualSectionTitle}>{nextSectionNumber()}. ランジ姿勢をしたとき、後ろ脚側の股関節前面・足首に突っ張り感はありますか？右脚・左脚をそれぞれ確認してください。</Text>
-                    {['右脚', '左脚'].map((side, sideIndex) => <View key={side} style={styles.questionnaireMeasurement}>
-                      <Text style={styles.questionnaireMeasurementLabel}>{sideIndex + 1}. {side}</Text>
-                      {renderDiagnosisChoices(`individualDiagnosis.lunge.${side}`, lungeAnswers)}
-                    </View>)}
+                  {context.hasLungeQuestion ? <View style={styles.fieldBlock}>
+                    <Text style={styles.individualSectionTitle}>{sectionNumber('lunge')}. ランジ姿勢をしたとき、後ろ脚側の股関節前面・足首に突っ張り感はありますか？</Text>
+                    <View style={styles.answerList}>
+                      {lungeAnswers.map((option) => {
+                        const isSelected = lungeAnswer === option;
+                        return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: isSelected }} onPress={() => setLungeAnswer(option)} style={[styles.answerButton, isSelected && styles.answerButtonSelected]}>
+                          <Text style={[styles.answerButtonText, isSelected && styles.answerButtonTextSelected]}>{option}</Text>
+                        </Pressable>;
+                      })}
+                    </View>
+                    {lungeAnswer === '少し突っ張る' || lungeAnswer === '強く突っ張る' || lungeAnswer === '痛みがある' ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>該当する脚を選択してください。</Text>
+                      {renderDiagnosisChoices('individualDiagnosis.lunge.side', ['左脚', '右脚'], true)}
+                    </View> : null}
+                  </View> : null}
+                  {diagnosisResult ? <View style={[
+                    styles.diagnosisResultCard,
+                    diagnosisResult.safetyClass === 'C' && styles.diagnosisResultCardC,
+                    diagnosisResult.safetyClass === 'B' && styles.diagnosisResultCardB,
+                  ]}>
+                    <Text style={styles.diagnosisResultTitle}>個別判定結果</Text>
+                    <View style={styles.diagnosisResultRow}>
+                      <Text style={styles.diagnosisResultLabel}>安全性判定</Text>
+                      <Text style={[
+                        styles.diagnosisResultBadge,
+                        diagnosisResult.safetyClass === 'C' && styles.diagnosisResultBadgeC,
+                        diagnosisResult.safetyClass === 'B' && styles.diagnosisResultBadgeB,
+                      ]}>{diagnosisResult.safetyClass}</Text>
+                    </View>
+                    <Text style={styles.diagnosisResultDescription}>
+                      {diagnosisResult.safetyClass === 'A' ? 'A：通常利用' : diagnosisResult.safetyClass === 'B' ? 'B：条件利用' : 'C：利用保留'}
+                    </Text>
+                    <View style={styles.diagnosisResultDivider} />
+                    <Text style={styles.diagnosisResultLabel}>運動負荷量</Text>
+                    <Text style={styles.diagnosisLoadText}>
+                      {loadDescriptions[diagnosisResult.exerciseLoadLevel]}（5段階中{diagnosisResult.exerciseLoadLevel}）
+                    </Text>
+                    <Text style={styles.diagnosisResultDescription}>
+                      判定は目安です。痛み・息切れ・めまいがある場合は運動を中止し、必要に応じて医療機関へ相談してください。
+                    </Text>
                   </View> : null}
                 </View>;
               })() : null}
@@ -937,6 +1358,7 @@ export default function App() {
               {selectedQuestionnaireItem.kind === 'checklist' ? <View style={styles.checklist}>
                 {selectedQuestionnaireItem.questions.map((question, index) => {
                   const questionKey = `${selectedQuestionnaireItem.id}.${index}`;
+                  if (questionKey === sitUpQuestionKey && hideSitUpQuestion) return null;
                   return <View key={questionKey} style={styles.checklistRow}>
                     <Text style={styles.checklistQuestion}>{question}</Text>
                     <View style={styles.checklistAnswerRow}>
@@ -944,6 +1366,14 @@ export default function App() {
                         <Text style={[styles.answerButtonText, questionnaireAnswers[questionKey] === option && styles.answerButtonTextSelected]}>{option}</Text>
                       </Pressable>)}
                     </View>
+                    {questionKey === sitUpQuestionKey && questionnaireAnswers[questionKey] === 'はい' ? <View style={styles.additionalConcernBlock}>
+                      <Text style={styles.questionnaireMeasurementLabel}>上体をどこまで起こすことができますか？</Text>
+                      {renderDiagnosisChoices(sitUpLevelKey, [
+                        '1. 頭部のみを持ち上げられる',
+                        '2. 肩甲骨が床から離れる程度まで起こせる',
+                        '3. 上体を完全に起こすことができる',
+                      ])}
+                    </View> : null}
                   </View>;
                 })}
               </View> : null}
@@ -986,9 +1416,19 @@ export default function App() {
             </> : null}
             {message ? <Text style={styles.questionnaireMessage}>{`※${message}`}</Text> : null}
             {isQuestionnaireItemAnswered(selectedQuestionnaireItem)
-              && (selectedQuestionnaireItem.id !== 'goal' || questionnaireItems.every(isQuestionnaireItemAnswered)) ? <Pressable accessibilityRole="button" onPress={goToNextQuestionnaireItem} style={({ pressed }) => [styles.loginButton, styles.questionnaireNextButton, pressed && styles.pressed]}>
-              <Text style={styles.loginButtonText}>{selectedQuestionnaireItem.id === individualDiagnosisPageId ? '完了' : '次へ'}</Text>
-            </Pressable> : null}
+              && (selectedQuestionnaireItem.id !== 'goal' || questionnaireItems.every(isQuestionnaireItemAnswered)) ? <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  if (selectedQuestionnaireItem.id === individualDiagnosisPageId) {
+                    setScreen('exercisePlan');
+                    return;
+                  }
+                  goToNextQuestionnaireItem();
+                }}
+                style={({ pressed }) => [styles.loginButton, styles.questionnaireNextButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.loginButtonText}>次へ</Text>
+              </Pressable> : null}
           </> : <View style={styles.questionnaireCategoryList}>{questionnaireItems.map((item, index) => {
             const isAnswered = isQuestionnaireItemAnswered(item);
             return <Pressable key={item.id} accessibilityRole="button" onPress={() => setSelectedQuestionnaireItemId(item.id)} style={[styles.questionnaireCategoryButton, isAnswered && styles.questionnaireCategoryButtonAnswered]}>
@@ -1000,7 +1440,41 @@ export default function App() {
           {!selectedQuestionnaireItem && questionnaireItems.every(isQuestionnaireItemAnswered) ? <Pressable accessibilityRole="button" onPress={() => setSelectedQuestionnaireItemId(individualDiagnosisPageId)} style={({ pressed }) => [styles.loginButton, styles.questionnaireNextButton, pressed && styles.pressed]}>
             <Text style={styles.loginButtonText}>個別診断へ</Text>
           </Pressable> : null}
-        </ScrollView> : screen === 'login' ? <View style={[styles.content, styles.loginContent]}>
+        </ScrollView> : screen === 'exercisePlan' ? (() => {
+          const result = getSafetyAndExerciseLoad();
+          const exercisePlan = getExercisePlan();
+          return <ScrollView contentContainerStyle={styles.exercisePlanContent}>
+            <Pressable accessibilityRole="button" onPress={() => { setScreen('questionnaire'); setSelectedQuestionnaireItemId(individualDiagnosisPageId); }} style={styles.questionnaireBackButton}>
+              <Ionicons color={colors.mainText} name="chevron-back" size={18} />
+              <Text style={styles.questionnaireBackButtonText}>個別診断に戻る</Text>
+            </Pressable>
+            <Text style={styles.exercisePlanEyebrow}>MYREHA / EXERCISE PLAN</Text>
+            <Text style={styles.exercisePlanTitle}>あなたに合わせた運動プランを提案します</Text>
+            <View style={[
+              styles.exercisePlanResult,
+              result.safetyClass === 'C' && styles.diagnosisResultCardC,
+              result.safetyClass === 'B' && styles.diagnosisResultCardB,
+            ]}>
+              <Text style={styles.exercisePlanResultText}>
+                安全性判定 {result.safetyClass}　運動負荷量 レベル{result.exerciseLoadLevel}
+              </Text>
+            </View>
+            {exercisePlan.map((menu, index) => <View key={menu.title} style={styles.exerciseCard}>
+              <View style={styles.exerciseTopline}>
+                <Text style={styles.exerciseIndex}>{String(index + 1).padStart(2, '0')}</Text>
+                <Text style={styles.category}>{menu.category}</Text>
+              </View>
+              <Text style={styles.exerciseTitle}>{menu.title}</Text>
+              <Text style={styles.exerciseDetail}>{menu.detail}</Text>
+              <View style={styles.exerciseFooter}>
+                <Text style={styles.duration}>{menu.duration}</Text>
+              </View>
+            </View>)}
+            {result.safetyClass !== 'C' ? <Text style={styles.exercisePlanNotice}>
+              痛み、息切れ、めまい、胸の不快感が出た場合は直ちに中止してください。
+            </Text> : null}
+          </ScrollView>;
+        })() : screen === 'login' ? <View style={[styles.content, styles.loginContent]}>
           <View style={styles.brandBlock}>
             <View accessible accessibilityLabel="歩く女性のイラスト" style={styles.illustration}>
               <View style={styles.illustrationSun} />
@@ -1198,8 +1672,13 @@ const styles = StyleSheet.create({
   answerButtonSelected: { backgroundColor: colors.main, borderColor: colors.main },
   answerButtonText: { color: colors.mainText, fontSize: 13, fontWeight: '600' },
   answerButtonTextSelected: { color: '#FFFFFF' },
+  neckDirectionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  neckDirectionButton: { alignItems: 'center', backgroundColor: '#FFFFFF', borderColor: colors.main, borderRadius: 8, borderWidth: 1, justifyContent: 'center', minHeight: 72, width: '31%' },
+  neckDirectionButtonSelected: { backgroundColor: colors.main, borderColor: colors.main },
+  neckDirectionText: { color: colors.mainText, fontSize: 11, fontWeight: '700', marginTop: 4, textAlign: 'center' },
+  neckDirectionTextSelected: { color: '#FFFFFF' },
   fieldList: { gap: 16 },
-  fieldBlock: {},
+  fieldBlock: { width: '100%' },
   painSectionSpacing: { marginTop: 16 },
   painPresenceRow: { marginBottom: 16 },
   painOnsetBlock: { marginTop: 16 },
@@ -1227,9 +1706,29 @@ const styles = StyleSheet.create({
   photoCaptureButtonHalf: { flex: 1 },
   photoCaptureButtonText: { color: colors.mainText, fontSize: 13, fontWeight: '700' },
   posturePhoto: { alignSelf: 'center', borderRadius: 7, height: 220, width: '100%' },
-  questionnaireMeasurement: { flex: 1 },
-  additionalConcernBlock: { backgroundColor: '#EAF4F0', borderColor: '#8FB9A4', borderRadius: 8, borderWidth: 1, marginBottom: 4, marginTop: 10, padding: 12 },
+  questionnaireMeasurement: { alignSelf: 'stretch', flex: 1, width: '100%' },
+  additionalConcernBlock: { alignSelf: 'stretch', backgroundColor: '#EAF4F0', borderColor: '#8FB9A4', borderRadius: 8, borderWidth: 1, marginBottom: 4, marginTop: 10, padding: 12, width: '100%' },
+  painPartLabel: { color: colors.mainText, fontSize: 12, fontWeight: '700', lineHeight: 18, marginBottom: 8 },
+  painPartInput: { alignSelf: 'stretch', backgroundColor: '#FFFFFF', borderColor: colors.main, borderRadius: 7, borderWidth: 1, color: colors.mainText, fontSize: 14, lineHeight: 20, minHeight: 64, paddingHorizontal: 10, paddingVertical: 10, width: '100%' },
   individualSectionTitle: { color: colors.mainText, fontSize: 14, fontWeight: '800', lineHeight: 21, marginBottom: 10 },
+  diagnosisResultCard: { backgroundColor: '#EDF6EC', borderColor: '#8FB89A', borderRadius: 10, borderWidth: 1, marginTop: 8, padding: 16 },
+  diagnosisResultCardB: { backgroundColor: '#FFF7E3', borderColor: '#D7B56A' },
+  diagnosisResultCardC: { backgroundColor: '#FBEAEA', borderColor: '#D78B87' },
+  diagnosisResultTitle: { color: colors.mainText, fontSize: 18, fontWeight: '800', marginBottom: 12 },
+  diagnosisResultRow: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  diagnosisResultLabel: { color: colors.mainText, fontSize: 14, fontWeight: '800' },
+  diagnosisResultBadge: { alignItems: 'center', backgroundColor: '#56825D', borderRadius: 18, color: '#FFFFFF', fontSize: 18, fontWeight: '800', height: 36, justifyContent: 'center', lineHeight: 36, textAlign: 'center', width: 36 },
+  diagnosisResultBadgeB: { backgroundColor: '#A87528' },
+  diagnosisResultBadgeC: { backgroundColor: '#C0392B' },
+  diagnosisResultDescription: { color: colors.mainText, fontSize: 13, lineHeight: 20, marginTop: 8 },
+  diagnosisResultDivider: { borderTopColor: 'rgba(43,58,66,0.12)', borderTopWidth: 1, marginVertical: 12 },
+  diagnosisLoadText: { color: colors.mainText, fontSize: 16, fontWeight: '800', marginTop: 6 },
+  exercisePlanContent: { padding: 24, paddingBottom: 48 },
+  exercisePlanEyebrow: { color: colors.subText, fontSize: 11, fontWeight: '700', letterSpacing: 1.2, marginBottom: 8 },
+  exercisePlanTitle: { color: colors.mainText, fontSize: 24, fontWeight: '800', lineHeight: 32, marginBottom: 16 },
+  exercisePlanResult: { backgroundColor: '#EDF6EC', borderColor: '#8FB89A', borderRadius: 10, borderWidth: 1, marginBottom: 16, padding: 14 },
+  exercisePlanResultText: { color: colors.mainText, fontSize: 15, fontWeight: '800', textAlign: 'center' },
+  exercisePlanNotice: { color: '#C0392B', fontSize: 13, fontWeight: '700', lineHeight: 20, marginTop: 4 },
   questionnaireMeasurementLabel: { color: colors.mainText, fontSize: 12, fontWeight: '700', marginBottom: 6 },
   questionnaireMeasurementInputRow: { alignItems: 'center', flexDirection: 'row' },
   questionnaireMeasurementInput: { backgroundColor: '#FFFFFF', borderColor: colors.main, borderRadius: 7, borderWidth: 1, color: colors.mainText, flex: 1, fontSize: 14, height: 42, paddingHorizontal: 10 },
